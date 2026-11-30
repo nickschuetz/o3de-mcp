@@ -15,7 +15,10 @@ Returns JSON with `editor`, `cli`, and `tool_categories` sections. When the
 editor is connected, `editor.ai_companion_gem` says whether the AiCompanion
 AgentServer answered `get_api_version`, and `editor.agent_server` carries its
 `protocol_version`, `gem_version` and `api_version` (or `null` on a legacy
-RemoteConsole with no gem behind it).
+RemoteConsole with no gem behind it), plus `secure_mode` and `tls_enabled` when
+the gem reports them. With `secure_mode: true` the gem refuses editor Python:
+every tool that sends a script fails with code `secure_mode`, the tools served
+by a native request type still work, and `editor.hint` says so.
 
 > **Best practice:** Call this first in every session to avoid wasting tokens
 > on tools that will fail.

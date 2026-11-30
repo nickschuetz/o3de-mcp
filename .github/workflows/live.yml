@@ -1,0 +1,56 @@
+name: Live editor gate
+
+# The live suite needs a real O3DE Editor, a GPU and a project with the AiCompanion gem
+# built, so it runs on a self-hosted runner labelled `o3de` (docs/releasing.md).
+#
+# Manual trigger only, on purpose: this repository is public, and a self-hosted runner
+# must never run code from a pull request. Do not add `pull_request`, `push` or
+# `pull_request_target` triggers here. Only people with write access can dispatch it.
+on:
+  workflow_dispatch:
+    inputs:
+      pytest_args:
+        description: Extra pytest arguments (for example "-x")
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-editor-gate
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: [self-hosted, o3de]
+    timeout-minutes: 60
+    env:
+      # Set these as repository variables; the runner must hold the project and engine.
+      O3DE_SANDBOX_PROJECT: ${{ vars.O3DE_SANDBOX_PROJECT }}
+      O3DE_SANDBOX_ENGINE: ${{ vars.O3DE_SANDBOX_ENGINE }}
+      O3DE_SANDBOX_EXCLUSIVE: "1"
+      O3DE_SANDBOX_WAIT: "900"
+      PYTEST_ARGS: ${{ inputs.pytest_args }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install o3de-mcp into a fresh venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -e ".[dev]"
+      - name: Live gate (normal, then secure mode)
+        env:
+          O3DE_SANDBOX_STATE: ${{ runner.temp }}/o3de-live-sandbox
+        run: |
+          source .venv/bin/activate
+          # shellcheck disable=SC2086
+          scripts/live-sandbox.sh gate $PYTEST_ARGS
+      - name: Keep the sandbox logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-sandbox-logs
+          path: ${{ runner.temp }}/o3de-live-sandbox
+          if-no-files-found: ignore

@@ -36,9 +36,12 @@ mypy src/
 # Generate SBOM (CycloneDX)
 python scripts/generate-sbom.py
 
-# Live editor suite in an isolated sandbox (required before a release, see docs/releasing.md)
-O3DE_SANDBOX_PROJECT=/path/to/ProjectWithAiCompanion scripts/live-sandbox.sh up
-scripts/live-sandbox.sh test
+# Live editor gate in an isolated sandbox (required before a release, see docs/releasing.md):
+# the suite against a normal editor, then the secure-mode tests against a secure-mode one
+O3DE_SANDBOX_PROJECT=/path/to/ProjectWithAiCompanion scripts/live-sandbox.sh gate
+# or step by step, to work on one failure (O3DE_SANDBOX_SECURE=1 for the secure-mode editor)
+scripts/live-sandbox.sh up
+scripts/live-sandbox.sh test -k TestLiveTransform
 scripts/live-sandbox.sh down
 
 # Refresh the reflected azlmbr surface used by tests/test_editor_scripts.py
@@ -67,7 +70,7 @@ src/o3de_mcp/
 ```
 
 - **server.py** creates a `MCPServer` instance and calls `register_*_tools(mcp)` from each tool module. Each tool module defines a `register_*_tools` function that decorates functions with `@mcp.tool()`.
-- **utils/capabilities.py** provides `probe_editor_connection()` (a ping script through the connection pool), `probe_agent_server_version()` (the gem's native `get_api_version`), `probe_cli()` (CLI availability), and `get_server_capabilities()` (aggregated report).
+- **utils/capabilities.py** provides `probe_editor_connection()` (a ping script through the connection pool), `probe_agent_server_version()` (the gem's native `get_api_version`, including its `secure_mode` and `tls_enabled` flags), `probe_cli()` (CLI availability), and `get_server_capabilities()` (aggregated report).
 - **utils/o3de.py** handles O3DE engine discovery via `O3DE_ENGINE_PATH` env var or `~/.o3de/o3de_manifest.json`. Supports multiple engines via `O3DE_ENGINE_NAME`. All subprocess calls to the O3DE CLI go through `run_o3de_cli()`. Also provides `find_o3de_engine_version()`, `find_all_engines()`, `list_available_templates()`, and `find_asset_processor_batch()` (installed-SDK and source-build layouts).
 - Editor tools talk to the editor over a raw TCP socket, auto-detecting the protocol on connect: the **AiCompanion gem's AgentServer** (length-prefixed JSON, preferred) with automatic fallback to the **legacy RemoteConsole** text `pyRunScript` protocol for setups without the companion gem. Host/port are configurable via `O3DE_EDITOR_HOST` and `O3DE_EDITOR_PORT` env vars (default: `127.0.0.1:4600`). Two separate timeouts apply: `O3DE_EDITOR_CONNECT_TIMEOUT` bounds the TCP connect (default: 5s) so an unreachable editor fails fast, while `O3DE_EDITOR_TIMEOUT` bounds per-command execution (default: 600s) — the editor runs each script synchronously and does not reply until done, so this is effectively "how long an editor op may take." `run_editor_python` also takes a per-call `timeout`. The scripts use the `azlmbr` namespace available inside the O3DE Editor Python environment.
 - **utils/introspection.py** reads the editor's generated `azlmbr` stubs (`<project>/user/python_symbols/azlmbr/<module>.pyi`) to build a gem-agnostic EBus schema for the `get_bus_schema` tool. The project is resolved from the `O3DE_PROJECT_PATH` env var (or the single registered project with a stub dump), so set `O3DE_PROJECT_PATH` to disambiguate when several projects have dumps.
@@ -94,7 +97,7 @@ src/o3de_mcp/
 - `AGENTS.md` — Agent-specific guide: token efficiency rules, quick reference, decision tree, error handling. Read this first when using the MCP tools as an AI agent.
 - `docs/tool-reference.md`: Compact parameter reference for all 96 tools.
 - `docs/architecture.md` — System diagram, editor protocol details, and communication flow.
-- `docs/releasing.md` covers the release checklist. The live editor suite (`scripts/live-sandbox.sh up|test|down`) is a required gate before tagging, and CI cannot run it.
+- `docs/releasing.md` covers the release checklist. The live editor gate (`scripts/live-sandbox.sh gate`: a normal editor, then a secure-mode one) is required before tagging. Hosted CI cannot run it; `.github/workflows/live.yml` runs it by hand on a self-hosted runner.
 - `docs/recipes.md` — Composable game-dev patterns (scene setup, physics, lighting, scripting).
 - `docs/components.md` — O3DE component name catalog with dependency chains. Component names must be exact — use this as the source of truth.
 - `skills/o3de-headless-and-editor-automation/` — Installable Agent Skill (SKILL.md, reference notes, `capture_level.py`, `compute_asset_guid.py`, a ScriptContext test template) for render verification and editor automation on Windows and Linux. Symlink it into `~/.claude/skills/` to use it here.

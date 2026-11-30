@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -69,6 +70,41 @@ class TestProbeAgentServerVersion:
             "protocol_version": 1,
             "gem_version": "0.3.0",
             "api_version": "1.0",
+        }
+
+    def test_keeps_the_secure_mode_and_tls_flags_when_the_gem_reports_them(self) -> None:
+        async def run() -> dict | None:
+            def responder(req: dict) -> dict:
+                if req["type"] == "ping":
+                    return {"status": "ok", "output": "pong"}
+                return {
+                    "status": "ok",
+                    "output": json.dumps(
+                        {
+                            "protocol_version": 1,
+                            "gem_version": "0.6.0",
+                            "api_version": "0.5.0",
+                            "secure_mode": True,
+                            "tls_enabled": False,
+                            "something_else": "dropped",
+                        }
+                    ),
+                }
+
+            server = await _serve_framed(responder)
+            port = server.sockets[0].getsockname()[1]
+            try:
+                return await probe_agent_server_version("127.0.0.1", port, timeout=2.0)
+            finally:
+                server.close()
+                await server.wait_closed()
+
+        assert asyncio.run(run()) == {
+            "protocol_version": 1,
+            "gem_version": "0.6.0",
+            "api_version": "0.5.0",
+            "secure_mode": True,
+            "tls_enabled": False,
         }
 
     def test_none_when_server_rejects_the_request(self) -> None:
@@ -246,6 +282,19 @@ class TestGetServerCapabilities:
             ),
         ):
             return await get_server_capabilities()
+
+    def test_secure_mode_is_reported_with_a_hint(self) -> None:
+        version = {
+            "protocol_version": 1,
+            "gem_version": "0.6.0",
+            "api_version": "0.5.0",
+            "secure_mode": True,
+        }
+        caps = asyncio.run(self._connected(version))
+        assert caps["editor"]["agent_server"]["secure_mode"] is True
+        assert "secure_mode" in caps["editor"]["hint"]
+        # Still connected: the native tools work, so the category stays available.
+        assert caps["tool_categories"]["editor_tools"]["available"] is True
 
     def test_full_capabilities(self) -> None:
         version = {"protocol_version": 1, "gem_version": "0.3.0", "api_version": "1.0"}
