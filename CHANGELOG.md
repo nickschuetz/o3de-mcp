@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gate` runs the live suite against a normal editor and then a new secure-mode class
   (`TestLiveSecureMode`) against an editor started with `AI_COMPANION_SECURE_MODE=1`,
   tears both down whatever happens, and exits non-zero on any failure, including an
-  editor that did not survive its suite. Secure mode had only ever been tested with
+  editor that did not survive its suite. Each run starts only once the editor answers
+  steadily: without a saved GPU shader cache, it can keep pausing after its level opens. Secure mode had only ever been tested with
   mocks here. `.github/workflows/live.yml` runs the same command on a self-hosted
   runner, by manual dispatch only.
 

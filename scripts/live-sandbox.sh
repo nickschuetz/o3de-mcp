@@ -231,6 +231,41 @@ wait_for_secure_ready() {
     return 1
 }
 
+# One native request that needs the editor's main thread. Exit 0 only for a good answer
+# within 2 seconds, well inside the client's 5-second limit for its first ping.
+steady_probe() {
+    O3DE_EDITOR_PORT="$PORT" python - <<'EOF' 2>/dev/null
+import asyncio, sys, time
+from o3de_mcp.tools.editor import _pool
+
+start = time.monotonic()
+reply = asyncio.run(_pool.send_request("get_entity_tree", timeout=35))
+sys.exit(0 if reply.get("status") == "ok" and time.monotonic() - start < 2 else 1)
+EOF
+}
+
+# An open level does not mean the editor is done starting. Without a saved GPU shader
+# cache, its main thread can block for 10 to 30 seconds at a time, also after the level
+# has opened, and the first tests then fail as "not reachable". Wait for 5 quick answers
+# in a row, so a pause between two answers starts the count again.
+wait_for_steady() {
+    local in_a_row=0 start=$SECONDS
+    while (( SECONDS - start < 300 )); do
+        if steady_probe; then
+            in_a_row=$((in_a_row + 1))
+            if (( in_a_row == 5 )); then
+                echo "Editor steady after $((SECONDS - start))s"
+                return 0
+            fi
+        else
+            in_a_row=0
+        fi
+        sleep 1
+    done
+    echo "the editor did not answer quickly 5 times in a row within 300s" >&2
+    return 1
+}
+
 do_up() {
     local mode logs ap_gui_log ap_lines_before
     local -a editor_env editor_args
@@ -291,6 +326,7 @@ do_up() {
             return 1
         fi
     fi
+    wait_for_steady
     echo "Sandbox ready ($mode)."
 }
 
