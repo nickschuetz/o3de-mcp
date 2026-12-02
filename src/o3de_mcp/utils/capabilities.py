@@ -199,7 +199,8 @@ async def probe_agent_server_version(
     """Ask the AiCompanion AgentServer for its protocol, gem and API versions.
 
     Uses the gem's native ``get_api_version`` request, which needs no editor
-    Python. Returns the parsed version dict, or ``None`` when the editor is
+    Python. Returns the parsed version dict, plus the gem's ``secure_mode`` and
+    ``tls_enabled`` flags when it reports them, or ``None`` when the editor is
     unreachable or only speaks the legacy RemoteConsole protocol (no gem).
     """
     from o3de_mcp.tools.editor import _pool
@@ -224,7 +225,12 @@ async def probe_agent_server_version(
         return None
     if not isinstance(parsed, dict):
         return None
-    return {key: parsed.get(key) for key in ("protocol_version", "gem_version", "api_version")}
+    version = {key: parsed.get(key) for key in ("protocol_version", "gem_version", "api_version")}
+    # Newer gems also say how the server is running; older ones omit the flags.
+    for flag in ("secure_mode", "tls_enabled"):
+        if isinstance(parsed.get(flag), bool):
+            version[flag] = parsed[flag]
+    return version
 
 
 def probe_cli() -> dict:
@@ -309,6 +315,12 @@ async def get_server_capabilities(mcp: MCPServer | None = None) -> dict:
                 "Connected, but the AiCompanion gem's AgentServer did not answer "
                 "get_api_version. Editor tools will use the legacy RemoteConsole path; "
                 "native snapshot tools and the ai_companion Python API are unavailable."
+            )
+        elif version.get("secure_mode") is True:
+            editor_info["hint"] = (
+                "The AiCompanion gem is in secure mode: it refuses editor Python, so every "
+                "tool that sends a script fails with code secure_mode. The tools served by "
+                "the gem's native request types still work."
             )
     if not editor_connected:
         editor_info["hint"] = (

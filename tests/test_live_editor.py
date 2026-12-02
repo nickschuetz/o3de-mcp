@@ -91,6 +91,8 @@ class TestLiveCapabilities:
         assert "introspection_tools" in cats
         assert "capabilities_tools" in cats
         assert cats["editor_tools"]["available"] is True
+        # This half of the suite needs editor Python; the secure-mode half is separate.
+        assert (parsed["editor"].get("agent_server") or {}).get("secure_mode") is not True
 
 
 class TestLiveEntityOps:
@@ -1386,3 +1388,128 @@ class TestLiveEdgeCases:
                     rotation=[0, 0, 0],
                 )
             )
+
+
+@pytest.mark.secure_mode
+class TestLiveSecureMode:
+    """An editor started with AI_COMPANION_SECURE_MODE=1 (scripts/live-sandbox.sh gate
+    runs this as its second half). The gem refuses editor Python there, so every tool
+    that sends a script must fail with the one envelope and code secure_mode, and
+    every tool served by a native request type must keep working."""
+
+    @staticmethod
+    def _tool(mcp_server: MCPServer, tool_name: str, **kwargs) -> dict:  # noqa: ANN003
+        parsed = json.loads(_run(_call(mcp_server, tool_name, **kwargs)))
+        assert isinstance(parsed, dict), parsed
+        return parsed
+
+    def test_capabilities_report_secure_mode(self, mcp_server: MCPServer) -> None:
+        # Not a skip: a secure run against an editor that is not in secure mode must
+        # fail, or the whole half would pass without testing anything.
+        editor = self._tool(mcp_server, "get_capabilities")["editor"]
+        assert editor["status"] == "connected", editor
+        assert editor["ai_companion_gem"] is True, editor
+        assert editor["agent_server"]["secure_mode"] is True, editor
+        assert "secure_mode" in editor["hint"], editor
+
+    def test_run_editor_python_is_refused(self, mcp_server: MCPServer) -> None:
+        parsed = self._tool(mcp_server, "run_editor_python", script="print('never runs')")
+        assert parsed["status"] == "error" and parsed["code"] == "secure_mode", parsed
+        assert parsed["message"], parsed
+
+    @pytest.mark.parametrize(
+        ("tool_name", "kwargs"),
+        [
+            ("list_entities", {}),
+            ("get_level_info", {}),
+            ("undo", {}),
+            ("run_console_command", {"command": "r_displayInfo 0"}),
+            ("get_cvar", {"name": "r_displayInfo"}),
+            ("list_sequences", {}),
+        ],
+    )
+    def test_python_backed_tools_fail_with_the_secure_mode_code(
+        self, mcp_server: MCPServer, tool_name: str, kwargs: dict
+    ) -> None:
+        parsed = self._tool(mcp_server, tool_name, **kwargs)
+        assert parsed.get("status") == "error" and parsed.get("code") == "secure_mode", parsed
+
+    def test_native_reads_work(self, mcp_server: MCPServer) -> None:
+        snapshot = self._tool(mcp_server, "get_scene_snapshot")
+        assert snapshot.get("entities"), snapshot
+        tree = self._tool(mcp_server, "get_entity_tree")
+        assert tree.get("roots"), tree
+        report = self._tool(mcp_server, "validate_scene")
+        assert report.get("status") != "error", report
+
+    def test_native_entity_round_trip(self, mcp_server: MCPServer) -> None:
+        created = self._tool(mcp_server, "create_entity", name="SecureModeProbe")
+        assert created.get("status") != "error", created
+        eid = str(created["entity_id"])
+        try:
+            half = math.sqrt(0.5)
+            moved = self._tool(
+                mcp_server,
+                "set_transform",
+                entity_id=eid,
+                position=[1.0, 2.0, 3.0],
+                rotation=[0.0, 0.0, half, half],
+                scale=[1.0, 2.0, 3.0],
+            )
+            assert moved.get("status") != "error", moved
+            read = self._tool(mcp_server, "get_entity", entity_id=eid)
+            assert read["name"] == "SecureModeProbe", read
+            assert read["position"] == pytest.approx([1.0, 2.0, 3.0], abs=1e-4), read
+            assert read["effective_scale"] == pytest.approx([1.0, 2.0, 3.0], abs=1e-4), read
+            # get_transform has no native request type, so it is refused, not faked.
+            refused = self._tool(mcp_server, "get_transform", entity_id=eid)
+            assert refused.get("code") == "secure_mode", refused
+        finally:
+            deleted = self._tool(mcp_server, "delete_entity", entity_id=eid)
+        assert deleted.get("status") != "error", deleted
+        gone = self._tool(mcp_server, "get_entity", entity_id=eid)
+        assert gone.get("code") == "not_found", gone
+
+    def test_a_native_refusal_is_not_retried_through_python(self, mcp_server: MCPServer) -> None:
+        # The gem's own refusal comes back; a Python retry would answer secure_mode.
+        parsed = self._tool(mcp_server, "delete_entity", entity_id="999999999999")
+        assert parsed.get("status") == "error" and parsed.get("code") == "not_found", parsed
+
+    def test_bus_schema_is_served_natively(self, mcp_server: MCPServer, project_path: str) -> None:
+        parsed = self._tool(
+            mcp_server,
+            "get_bus_schema_live",
+            module="editor",
+            bus="AiCompanionRequestBus",
+            project_path=project_path,
+        )
+        assert parsed.get("source") == "native", parsed
+        assert parsed.get("events"), parsed
+
+    def test_anim_graph_authoring_works(self, mcp_server: MCPServer) -> None:
+        created = self._tool(mcp_server, "create_anim_graph")
+        _skip_if_no_anim_graphs(created)
+        assert created.get("status") != "error", created
+        graph_id = created["id"]
+        try:
+            node = self._tool(
+                mcp_server,
+                "add_anim_graph_node",
+                anim_graph_id=graph_id,
+                node_type="AnimGraphMotionNode",
+                name="SecureIdle",
+            )
+            assert node.get("status") != "error", node
+            graph = self._tool(mcp_server, "get_anim_graph", anim_graph_id=graph_id)
+            assert "SecureIdle" in [n.get("name") for n in graph["nodes"]], graph
+        finally:
+            removed = self._tool(mcp_server, "remove_anim_graph", anim_graph_id=graph_id)
+        assert removed.get("removed") == graph_id, removed
+
+    def test_asset_readiness_works(self, mcp_server: MCPServer) -> None:
+        conn = self._tool(mcp_server, "get_asset_processor_connection")
+        assert conn.get("connected") is True, conn
+        status = self._tool(
+            mcp_server, "get_asset_status", path="Assets/o3de_mcp_live/never_written.fbx"
+        )
+        assert status.get("status") == "missing", status

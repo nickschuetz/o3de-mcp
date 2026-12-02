@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`get_capabilities` reports the gem's secure mode.** `editor.agent_server` now
+  carries `secure_mode` and `tls_enabled` when the gem sends them, and a secure-mode
+  editor adds a hint that script-sending tools will be refused with code `secure_mode`
+  while the native ones keep working. An agent can tell up front instead of finding out
+  one failed call at a time.
+- **A one-command live gate that also covers secure mode.** `scripts/live-sandbox.sh
+  gate` runs the live suite against a normal editor and then a new secure-mode class
+  (`TestLiveSecureMode`) against an editor started with `AI_COMPANION_SECURE_MODE=1`,
+  tears both down whatever happens, and exits non-zero on any failure, including an
+  editor that did not survive its suite. Each run starts only once the editor answers
+  steadily: without a saved GPU shader cache, it can keep pausing after its level opens. Secure mode had only ever been tested with
+  mocks here. `.github/workflows/live.yml` runs the same command on a self-hosted
+  runner, by manual dispatch only.
+
+### Changed
+
+- `scripts/live-sandbox.sh` defaults moved to display `:98`, AgentServer port 4620 and
+  Asset Processor port 45654, so it no longer shares defaults with the AiCompanion
+  gem's own live script. It now refuses to start over a running sandbox or a port or
+  display in use, kills what does not stop, keeps one log folder per run, and pins
+  `O3DE_ENGINE_PATH` for the tests to the engine the sandbox runs.
+
 ## [0.6.0] - 2026-10-09
 
 Pairs with AiCompanion gem 0.6.0 (API 0.5.0); the animation, asset readiness and
